@@ -1088,10 +1088,47 @@
     const manualStep2 = document.getElementById("manual-step-2");
     const manualStep3Perplexity = document.getElementById("manual-step-3-perplexity");
 
-    // Global Model & Tokenizer references
+    // Global Model & Tokenizer references with parallel loading & idle preloading
     let tokenizer = null;
     let model = null;
     let isLoading = false;
+    let modelLoadingPromise = null;
+
+    // Fast parallel loader with promise memoization
+    async function getOrLoadModel() {
+      if (tokenizer && model) return { tokenizer, model };
+      if (modelLoadingPromise) return modelLoadingPromise;
+
+      modelLoadingPromise = (async () => {
+        updateStatus("Downloading the model (Xenova/distilgpt2, ~80MB)...", "loading");
+        const [loadedTokenizer, loadedModel] = await Promise.all([
+          AutoTokenizer.from_pretrained("Xenova/distilgpt2"),
+          AutoModelForCausalLM.from_pretrained("Xenova/distilgpt2", { dtype: "q8" })
+        ]);
+        tokenizer = loadedTokenizer;
+        model = loadedModel;
+        updateStatus("Model ready", "ready");
+        return { tokenizer, model };
+      })();
+
+      return modelLoadingPromise;
+    }
+
+    // Automatically preload model in background during idle time so calculations are instant
+    if (typeof window !== "undefined") {
+      const startPreload = () => {
+        if ('requestIdleCallback' in window) {
+          window.requestIdleCallback(() => getOrLoadModel().catch(() => {}), { timeout: 2500 });
+        } else {
+          setTimeout(() => getOrLoadModel().catch(() => {}), 1000);
+        }
+      };
+      if (document.readyState === "complete") {
+        startPreload();
+      } else {
+        window.addEventListener("load", startPreload);
+      }
+    }
 
     // Helper: escape HTML for safe rendering
     function escapeHtml(str) {
@@ -1175,14 +1212,7 @@
         btnCalculate.disabled = true;
 
         if (!tokenizer || !model) {
-          updateStatus("Downloading the model (Xenova/distilgpt2, ~80MB)...", "loading");
-
-          tokenizer = await AutoTokenizer.from_pretrained("Xenova/distilgpt2");
-          model = await AutoModelForCausalLM.from_pretrained("Xenova/distilgpt2", {
-            dtype: "q8"
-          });
-
-          updateStatus("Model ready", "ready");
+          await getOrLoadModel();
         } else {
           updateStatus("Running model inference...", "loading");
         }
